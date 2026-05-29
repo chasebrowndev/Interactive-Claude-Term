@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# kterm - spawn a command in a separate kitty terminal window and capture output
+# Use for any interactive or long-running process that needs a real TTY
+
+if [ $# -eq 0 ]; then
+    echo "Usage: kterm <command> [args...]" >&2
+    echo "       kterm --detach <command> [args...]   # fire-and-forget, no output capture" >&2
+    exit 1
+fi
+
+DETACH=0
+if [ "$1" = "--detach" ]; then
+    DETACH=1
+    shift
+fi
+
+CMD="$*"
+
+if [ "$DETACH" -eq 1 ]; then
+    kitty bash -c "$CMD" 2>/dev/null &
+    exit 0
+fi
+
+SIGNAL=$(mktemp /tmp/kterm-done-XXXXXX)
+STATUS=$(mktemp /tmp/kterm-exit-XXXXXX)
+OUTPUT=$(mktemp /tmp/kterm-out-XXXXXX)
+rm -f "$SIGNAL" "$STATUS" "$OUTPUT"
+
+kitty bash -c "$CMD 2>&1 | tee '$OUTPUT'; echo \${PIPESTATUS[0]} > '$STATUS'; touch '$SIGNAL'; sleep 1" 2>/dev/null &
+
+i=0
+while [ ! -f "$SIGNAL" ] && [ $i -lt 1200 ]; do
+    sleep 0.1
+    i=$((i + 1))
+done
+
+if [ ! -f "$SIGNAL" ]; then
+    echo "kterm: timed out waiting for command" >&2
+    rm -f "$SIGNAL" "$STATUS" "$OUTPUT"
+    exit 1
+fi
+
+EXIT_CODE=$(cat "$STATUS" 2>/dev/null || echo 1)
+cat "$OUTPUT" 2>/dev/null
+rm -f "$SIGNAL" "$STATUS" "$OUTPUT"
+exit "$EXIT_CODE"
